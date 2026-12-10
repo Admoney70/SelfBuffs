@@ -14,6 +14,7 @@ local defaults = {
   spacing = 5,       -- between icons in a row
   rowSpacing = 5,    -- between rows
   perRow = 8,
+  columns = false,   -- false: icons fill rows; true: icons fill columns
   growX = "LEFT",    -- LEFT or RIGHT
   growY = "DOWN",    -- DOWN or UP
   sort = "default",  -- default | time | name | added
@@ -72,6 +73,11 @@ end
 local function Layout()
   return { elementWidth = DB.size, elementHeight = DB.size,
     elementSpacing = DB.spacing, lineSpacing = DB.rowSpacing }
+end
+
+-- Columns only when the client offers a vertical flow layout.
+local function Vertical()
+  return DB.columns and AnchorUtil.FlowLayoutAxis.Vertical ~= nil
 end
 
 local function RowLength()
@@ -245,7 +251,7 @@ local movers, containers = {}, {}
 
 local function SizeMovers()
   for _, m in pairs(movers) do
-    m:SetSize(RowLength(), DB.size)
+    if Vertical() then m:SetSize(DB.size, RowLength()) else m:SetSize(RowLength(), DB.size) end
     m:SetScale(DB.scale)
   end
 end
@@ -296,7 +302,11 @@ local function PlaceMovers()
     if g.key == "debuffs" and DB.attachDebuffs then
       local depth = buffRows * (DB.size + DB.rowSpacing)
       local corner = Corner()
-      m:SetPoint(corner, movers.buffs, corner, 0, DB.growY == "UP" and depth or -depth)
+      if Vertical() then -- debuff columns continue past the last buff column
+        m:SetPoint(corner, movers.buffs, corner, DB.growX == "RIGHT" and depth or -depth, 0)
+      else
+        m:SetPoint(corner, movers.buffs, corner, 0, DB.growY == "UP" and depth or -depth)
+      end
     else
       m:SetPoint(pt[1], UIParent, pt[3], pt[4], pt[5])
     end
@@ -353,7 +363,7 @@ local function Configure()
     local c, m = containers[g.key], movers[g.key]
     m:SetShown(DB[g.show])
     if c then
-      c:SetFlowLayoutAxis(AnchorUtil.FlowLayoutAxis.Horizontal)
+      c:SetFlowLayoutAxis(Vertical() and AnchorUtil.FlowLayoutAxis.Vertical or AnchorUtil.FlowLayoutAxis.Horizontal)
       c:SetFlowLayoutAnchorPoint(corner)
       c:SetFlowLayoutGrowthDirection(hDir, vDir)
       c:SetFlowLayoutMaximumLineSize(RowLength() + 0.5)
@@ -533,7 +543,7 @@ end
 
 local function CreateOptions()
   local f = CreateFrame("Frame", "SelfBuffsOptions", UIParent)
-  f:SetSize(300, 676)
+  f:SetSize(300, 706)
   f:SetPoint("CENTER")
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
@@ -569,9 +579,15 @@ local function CreateOptions()
   local y = -50
   MakeSlider(f, "Icon size", "size", 16, 64, 1, "%d", y);            y = y - 45
   MakeSlider(f, "Icon spacing", "spacing", 0, 20, 1, "%d", y);       y = y - 45
-  MakeSlider(f, "Row spacing", "rowSpacing", 0, 30, 1, "%d", y);     y = y - 45
-  MakeSlider(f, "Icons per row", "perRow", 1, 20, 1, "%d", y);       y = y - 45
+  MakeSlider(f, "Row/column spacing", "rowSpacing", 0, 30, 1, "%d", y);     y = y - 45
+  MakeSlider(f, "Icons per row/column", "perRow", 1, 20, 1, "%d", y);       y = y - 45
   MakeSlider(f, "Scale", "scale", 0.5, 2, 0.05, "%.2f", y);          y = y - 35
+
+  Label(f, "Layout", 20, y)
+  MakeButton(f, 165, 110, y + 4, function()
+    DB.columns = not DB.columns; Apply(); SyncOptions()
+  end, function() return DB.columns and "Columns" or "Rows" end)
+  y = y - 30
 
   Label(f, "Grow", 20, y)
   MakeButton(f, 80, 110, y + 4, function()
@@ -579,7 +595,7 @@ local function CreateOptions()
   end, function() return DB.growX == "LEFT" and "Left" or "Right" end)
   MakeButton(f, 80, 195, y + 4, function()
     DB.growY = DB.growY == "DOWN" and "UP" or "DOWN"; Apply()
-  end, function() return DB.growY == "DOWN" and "Rows down" or "Rows up" end)
+  end, function() return DB.growY == "DOWN" and "Down" or "Up" end)
   y = y - 30
 
   Label(f, "Sort", 20, y)
@@ -659,7 +675,7 @@ local function CreateOptions()
   MakeButton(f, 125, 155, y, function() ResetPositions() end, function() return "Reset position" end)
   y = y - 30
   MakeButton(f, 260, 20, y, function()
-    for _, k in ipairs({ "size", "spacing", "rowSpacing", "perRow", "scale", "growX", "growY", "sort", "reverse", "cdText", "cdTextSize", "cdFont", "cdHideAbove", "attachDebuffs", "showBuffs", "showDebuffs" }) do
+    for _, k in ipairs({ "size", "spacing", "rowSpacing", "perRow", "columns", "scale", "growX", "growY", "sort", "reverse", "cdText", "cdTextSize", "cdFont", "cdHideAbove", "attachDebuffs", "showBuffs", "showDebuffs" }) do
       DB[k] = defaults[k]
     end
     Apply()
