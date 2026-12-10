@@ -7,6 +7,8 @@ local TEMPLATE = "CustomAuraContainerTemplate"
 
 local defaults = {
   hideBlizz = true,
+  showBuffs = true,
+  showDebuffs = true,
   scale = 1,
   size = 30,         -- icon size
   spacing = 5,       -- between icons in a row
@@ -31,8 +33,8 @@ local SORT_ORDER = { "default", "time", "name", "added" }
 local SORT_LABEL = { default = "Blizzard default", time = "Time left", name = "Name", added = "Order gained" }
 
 local GROUPS = {
-  { key = "buffs",   filter = "HELPFUL", max = 32, label = "SelfBuffs: Buffs",   debuff = false },
-  { key = "debuffs", filter = "HARMFUL", max = 16, label = "SelfBuffs: Debuffs", debuff = true  },
+  { key = "buffs",   filter = "HELPFUL", max = 32, label = "SelfBuffs: Buffs",   debuff = false, show = "showBuffs" },
+  { key = "debuffs", filter = "HARMFUL", max = 16, label = "SelfBuffs: Debuffs", debuff = true,  show = "showDebuffs" },
 }
 
 local DB
@@ -274,6 +276,10 @@ local function CountBuffs()
 end
 
 local function CountBuffRows()
+  if not DB.showBuffs then
+    buffRows, rowSource = 0, "buffs hidden" -- debuffs take the buffs' place
+    return
+  end
   local n
   n, rowSource = CountBuffs()
   buffRows = math.ceil(n / DB.perRow)
@@ -345,6 +351,7 @@ local function Configure()
 
   for _, g in ipairs(GROUPS) do
     local c, m = containers[g.key], movers[g.key]
+    m:SetShown(DB[g.show])
     if c then
       c:SetFlowLayoutAxis(AnchorUtil.FlowLayoutAxis.Horizontal)
       c:SetFlowLayoutAnchorPoint(corner)
@@ -526,7 +533,7 @@ end
 
 local function CreateOptions()
   local f = CreateFrame("Frame", "SelfBuffsOptions", UIParent)
-  f:SetSize(300, 650)
+  f:SetSize(300, 676)
   f:SetPoint("CENTER")
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
@@ -628,6 +635,11 @@ local function CreateOptions()
       self:SetAlpha(on and 1 or 0.4)
     end
   end
+  MakeCheck(f, "Show buffs", 20, y, function() return DB.showBuffs end,
+    function(v) DB.showBuffs = v; Apply() end)
+  MakeCheck(f, "Show debuffs", 150, y, function() return DB.showDebuffs end,
+    function(v) DB.showDebuffs = v; Apply() end)
+  y = y - 26
   MakeCheck(f, "Hide Blizzard buff frames", 20, y, function() return DB.hideBlizz end, function(v)
     DB.hideBlizz = v
     if not OutOfCombat("blizz", function() SetBlizzardHidden(DB.hideBlizz) end) then
@@ -647,7 +659,7 @@ local function CreateOptions()
   MakeButton(f, 125, 155, y, function() ResetPositions() end, function() return "Reset position" end)
   y = y - 30
   MakeButton(f, 260, 20, y, function()
-    for _, k in ipairs({ "size", "spacing", "rowSpacing", "perRow", "scale", "growX", "growY", "sort", "reverse", "cdText", "cdTextSize", "cdFont", "cdHideAbove", "attachDebuffs" }) do
+    for _, k in ipairs({ "size", "spacing", "rowSpacing", "perRow", "scale", "growX", "growY", "sort", "reverse", "cdText", "cdTextSize", "cdFont", "cdHideAbove", "attachDebuffs", "showBuffs", "showDebuffs" }) do
       DB[k] = defaults[k]
     end
     Apply()
