@@ -26,8 +26,12 @@ local defaults = {
   cdHideAbove = 0,   -- seconds; hide the numbers while more than this remains (0 = never)
   cdStyler = "selfbuffs", -- who styles the numbers when tullaCTC is loaded: "selfbuffs" | "tullactc"
   attachDebuffs = true, -- debuffs follow the buffs instead of having their own position
+  showBoss = true,   -- separate frame for boss debuffs
+  bossSize = 40,     -- its icon size
+  bossSplit = true,  -- leave boss debuffs out of the regular debuff frame
   buffs   = { "TOPRIGHT", "UIParent", "TOPRIGHT", -205, -13 },
   debuffs = { "TOPRIGHT", "UIParent", "TOPRIGHT", -205, -160 },
+  boss    = { "TOP", "UIParent", "TOP", 0, -150 },
 }
 
 local SORTS = { default = "Default", time = "ExpirationOnly", name = "NameOnly", added = "AuraInstanceIDOnly" }
@@ -35,8 +39,9 @@ local SORT_ORDER = { "default", "time", "name", "added" }
 local SORT_LABEL = { default = "Blizzard default", time = "Time left", name = "Name", added = "Order gained" }
 
 local GROUPS = {
-  { key = "buffs",   filter = "HELPFUL", max = 32, label = "SelfBuffs: Buffs",   debuff = false, show = "showBuffs" },
-  { key = "debuffs", filter = "HARMFUL", max = 16, label = "SelfBuffs: Debuffs", debuff = true,  show = "showDebuffs" },
+  { key = "buffs",   filter = "HELPFUL", max = 32, label = "SelfBuffs: Buffs",   debuff = false, show = "showBuffs",   size = "size" },
+  { key = "debuffs", filter = "HARMFUL", max = 16, label = "SelfBuffs: Debuffs", debuff = true,  show = "showDebuffs", size = "size" },
+  { key = "boss",    filter = "HARMFUL", max = 8,  label = "SelfBuffs: Boss debuffs", debuff = true, show = "showBoss", size = "bossSize" },
 }
 
 local DB
@@ -71,8 +76,9 @@ local function Corner()
   return v .. h
 end
 
-local function Layout()
-  return { elementWidth = DB.size, elementHeight = DB.size,
+local function Layout(g)
+  local size = DB[g.size]
+  return { elementWidth = size, elementHeight = size,
     elementSpacing = DB.spacing, lineSpacing = DB.rowSpacing }
 end
 
@@ -81,8 +87,8 @@ local function Vertical()
   return DB.columns and AnchorUtil.FlowLayoutAxis.Vertical ~= nil
 end
 
-local function RowLength()
-  return DB.perRow * DB.size + (DB.perRow - 1) * DB.spacing
+local function RowLength(g)
+  return DB.perRow * DB[g.size] + (DB.perRow - 1) * DB.spacing
 end
 
 ---------------------------------------------------------------------------
@@ -138,9 +144,9 @@ local function BuildFormatter()
   if ok and f and pcall(f.SetBreakpoints, f, points) then formatter = f end
 end
 
-local function CountdownSize()
+local function CountdownSize(size)
   if (DB.cdTextSize or 0) > 0 then return DB.cdTextSize end
-  return math.max(8, math.floor(DB.size * 0.45 + 0.5))
+  return math.max(8, math.floor(size * 0.45 + 0.5))
 end
 
 -- Fonts for the countdown numbers: the client's own, plus any registered
@@ -182,22 +188,25 @@ local function FontPath(name)
 end
 
 local function SizeButton(b)
-  b:SetSize(DB.size, DB.size)
-  if b.sbBorder then b.sbBorder:SetSize(DB.size + 3, DB.size + 2) end
+  local size = DB[b.sbGroup.size]
+  b:SetSize(size, size)
+  if b.sbBorder then b.sbBorder:SetSize(size + 3, size + 2) end
   local cd = b.sbCooldown
   if cd then
     cd:SetHideCountdownNumbers(not DB.cdText)
     if WeStyle() then
       local fs = cd.GetCountdownFontString and cd:GetCountdownFontString()
-      if fs and not fs:SetFont(FontPath(DB.cdFont), CountdownSize(), "OUTLINE") then
-        fs:SetFont(STANDARD_TEXT_FONT, CountdownSize(), "OUTLINE")
+      if fs and not fs:SetFont(FontPath(DB.cdFont), CountdownSize(size), "OUTLINE") then
+        fs:SetFont(STANDARD_TEXT_FONT, CountdownSize(size), "OUTLINE")
       end
       if formatter and cd.SetCountdownFormatter then cd:SetCountdownFormatter(formatter) end
     end
   end
 end
 
-local function InitButton(button, debuff)
+local function InitButton(button, g)
+  local debuff = g.debuff
+  button.sbGroup = g
   local icon = button:CreateTexture(nil, "ARTWORK")
   icon:SetAllPoints()
 
@@ -233,7 +242,6 @@ local function InitButton(button, debuff)
     })
   end
   pcall(button.SetTooltipAnchorPoint, button, "ANCHOR_BOTTOMLEFT")
-  button.sbDebuff = debuff
   buttons[#buttons + 1] = button
 end
 
@@ -252,7 +260,8 @@ local movers, containers = {}, {}
 
 local function SizeMovers()
   for _, m in pairs(movers) do
-    if Vertical() then m:SetSize(DB.size, RowLength()) else m:SetSize(RowLength(), DB.size) end
+    local g, size = m.sbGroup, DB[m.sbGroup.size]
+    if Vertical() then m:SetSize(size, RowLength(g)) else m:SetSize(RowLength(g), size) end
     m:SetScale(DB.scale)
   end
 end
@@ -284,11 +293,20 @@ end
 
 local NOT_ON_DEBUFFS = "as a debuff on you, the game won't let addons hide it (buffs only)"
 
-local function SpellFilters()
-  if not next(DB.hiddenSpells) then return nil end
-  local ids = {}
-  for id in pairs(DB.hiddenSpells) do ids[id] = true end
-  return { excludeSpellIDs = ids }
+-- Per frame: hidden spell IDs, and boss debuffs split off into their own
+-- frame (isBossAura is allowed on the player's debuffs).
+local function Filters(g)
+  local f = {}
+  if g.key == "boss" then
+    f.isBossAura = true
+  elseif g.key == "debuffs" and DB.showBoss and DB.bossSplit then
+    f.isBossAura = false
+  end
+  if next(DB.hiddenSpells) then
+    f.excludeSpellIDs = {}
+    for id in pairs(DB.hiddenSpells) do f.excludeSpellIDs[id] = true end
+  end
+  return next(f) and f or nil
 end
 
 -- Hidden buffs still count as aura slots; take off the ones the player has.
@@ -317,7 +335,7 @@ local function CountBuffs()
   ok, n = pcall(function()
     local shown = 0
     for _, b in ipairs(buttons) do
-      if not b.sbDebuff and b:IsShown() == true then shown = shown + 1 end
+      if b.sbGroup.key == "buffs" and b:IsShown() == true then shown = shown + 1 end
     end
     return shown
   end)
@@ -373,6 +391,7 @@ end
 
 local function CreateMover(g)
   local m = CreateFrame("Frame", "SelfBuffs_" .. g.key, UIParent)
+  m.sbGroup = g
   m:SetMovable(true)
   m:SetClampedToScreen(true)
   m:RegisterForDrag("LeftButton")
@@ -410,10 +429,12 @@ local function Configure()
       c:SetFlowLayoutAxis(Vertical() and AnchorUtil.FlowLayoutAxis.Vertical or AnchorUtil.FlowLayoutAxis.Horizontal)
       c:SetFlowLayoutAnchorPoint(corner)
       c:SetFlowLayoutGrowthDirection(hDir, vDir)
-      c:SetFlowLayoutMaximumLineSize(RowLength() + 0.5)
-      c:SetAuraGroupLayout("all", Layout())
+      c:SetFlowLayoutMaximumLineSize(RowLength(g) + 0.5)
+      c:SetAuraGroupLayout("all", Layout(g))
       if method then pcall(c.SetAuraGroupSortMethod, c, "all", method, dir) end
-      pcall(c.SetAuraGroupCandidateFilters, c, "all", SpellFilters())
+      local filtered = pcall(c.SetAuraGroupCandidateFilters, c, "all", Filters(g))
+      -- without filters the boss frame would just repeat every debuff
+      if g.key == "boss" and not filtered then m:Hide() end
       c:ClearAllPoints()
       c:SetPoint(corner, m, corner)
     end
@@ -430,10 +451,10 @@ local function Build()
       local method, dir = SortArgs()
       c:AddAuraGroup("all", g.filter, {
         maxFrameCount = g.max,
-        layout = Layout(),
+        layout = Layout(g),
         sortMethod = method,
         sortDirection = dir,
-        initializeFrame = function(button) InitButton(button, g.debuff) end,
+        initializeFrame = function(button) InitButton(button, g) end,
       })
       c:SetUnit("player")
       c:Show()
@@ -588,7 +609,7 @@ end
 
 local function CreateOptions()
   local f = CreateFrame("Frame", "SelfBuffsOptions", UIParent)
-  f:SetSize(300, 790)
+  f:SetSize(300, 860)
   f:SetPoint("CENTER")
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
@@ -744,6 +765,13 @@ local function CreateOptions()
   MakeCheck(f, "Show debuffs", 150, y, function() return DB.showDebuffs end,
     function(v) DB.showDebuffs = v; Apply() end)
   y = y - 26
+  MakeCheck(f, "Boss debuff frame", 20, y, function() return DB.showBoss end,
+    function(v) DB.showBoss = v; Apply() end)
+  MakeCheck(f, "Not in debuffs", 150, y, function() return DB.bossSplit end,
+    function(v) DB.bossSplit = v; Apply() end)
+  y = y - 40
+  MakeSlider(f, "Boss debuff size", "bossSize", 16, 80, 1, "%d", y)
+  y = y - 30
   MakeCheck(f, "Hide Blizzard buff frames", 20, y, function() return DB.hideBlizz end, function(v)
     DB.hideBlizz = v
     if not OutOfCombat("blizz", function() SetBlizzardHidden(DB.hideBlizz) end) then
@@ -763,7 +791,7 @@ local function CreateOptions()
   MakeButton(f, 125, 155, y, function() ResetPositions() end, function() return "Reset position" end)
   y = y - 30
   MakeButton(f, 260, 20, y, function()
-    for _, k in ipairs({ "size", "spacing", "rowSpacing", "perRow", "columns", "scale", "growX", "growY", "sort", "reverse", "cdText", "cdTextSize", "cdFont", "cdHideAbove", "attachDebuffs", "showBuffs", "showDebuffs" }) do
+    for _, k in ipairs({ "size", "spacing", "rowSpacing", "perRow", "columns", "scale", "growX", "growY", "sort", "reverse", "cdText", "cdTextSize", "cdFont", "cdHideAbove", "attachDebuffs", "showBuffs", "showDebuffs", "showBoss", "bossSize", "bossSplit" }) do
       DB[k] = defaults[k]
     end
     Apply()
