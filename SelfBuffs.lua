@@ -9,6 +9,7 @@ local defaults = {
   hideBlizz = true,
   showBuffs = true,
   showDebuffs = true,
+  hiddenSpells = {}, -- [spellID] = true; the client leaves these auras out
   scale = 1,
   size = 30,         -- icon size
   spacing = 5,       -- between icons in a row
@@ -262,6 +263,36 @@ end
 -- that is refused too, leave room for every row the buffs could fill.
 local buffRows, rowSource = 1, "none"
 
+-- Hidden spell IDs, applied by the client through the container's
+-- candidate filters. It honours them for buffs; on the player's own debuffs
+-- only for spells that are never secret (Sated, Exhaustion and the like).
+local function SpellName(id)
+  local ok, name = pcall(function()
+    return (C_Spell and C_Spell.GetSpellName and C_Spell.GetSpellName(id)) or (GetSpellInfo and GetSpellInfo(id))
+  end)
+  return ok and name or nil
+end
+
+local function SpellFilters()
+  if not next(DB.hiddenSpells) then return nil end
+  local ids = {}
+  for id in pairs(DB.hiddenSpells) do ids[id] = true end
+  return { excludeSpellIDs = ids }
+end
+
+-- Hidden buffs still count as aura slots; take off the ones the player has.
+-- Refused (in combat) means nothing is taken off: a gap, never an overlap.
+local function HiddenBuffsShown()
+  local n = 0
+  for id in pairs(DB.hiddenSpells) do
+    pcall(function()
+      local a = C_UnitAuras.GetPlayerAuraBySpellID(id)
+      if a and a.isHelpful then n = n + 1 end
+    end)
+  end
+  return n
+end
+
 local function SlotCount(...) return select("#", ...) - 1 end
 
 local function CountBuffs()
@@ -269,7 +300,9 @@ local function CountBuffs()
   local ok, n = pcall(function()
     return SlotCount(C_UnitAuras.GetAuraSlots("player", "HELPFUL", max))
   end)
-  if ok and type(n) == "number" and n >= 0 then return math.min(n, max), "aura slots" end
+  if ok and type(n) == "number" and n >= 0 then
+    return math.min(math.max(n - HiddenBuffsShown(), 0), max), "aura slots"
+  end
   ok, n = pcall(function()
     local shown = 0
     for _, b in ipairs(buttons) do
@@ -369,6 +402,7 @@ local function Configure()
       c:SetFlowLayoutMaximumLineSize(RowLength() + 0.5)
       c:SetAuraGroupLayout("all", Layout())
       if method then pcall(c.SetAuraGroupSortMethod, c, "all", method, dir) end
+      pcall(c.SetAuraGroupCandidateFilters, c, "all", SpellFilters())
       c:ClearAllPoints()
       c:SetPoint(corner, m, corner)
     end
@@ -543,7 +577,7 @@ end
 
 local function CreateOptions()
   local f = CreateFrame("Frame", "SelfBuffsOptions", UIParent)
-  f:SetSize(300, 706)
+  f:SetSize(300, 790)
   f:SetPoint("CENTER")
   f:SetFrameStrata("DIALOG")
   f:SetMovable(true)
@@ -651,6 +685,46 @@ local function CreateOptions()
       self:SetAlpha(on and 1 or 0.4)
     end
   end
+  Label(f, "Hide spell ID", 20, y)
+  local idBox = CreateFrame("EditBox", nil, f)
+  idBox:SetSize(70, 20)
+  idBox:SetPoint("TOPLEFT", 110, y + 4)
+  idBox:SetFontObject(GameFontHighlightSmall)
+  idBox:SetTextInsets(4, 4, 0, 0)
+  idBox:SetAutoFocus(false)
+  idBox:SetNumeric(true)
+  idBox:SetMaxLetters(9)
+  local idBg = idBox:CreateTexture(nil, "BACKGROUND")
+  idBg:SetAllPoints()
+  idBg:SetColorTexture(0.2, 0.2, 0.2, 0.9)
+  idBox:SetScript("OnEscapePressed", idBox.ClearFocus)
+  local hiddenText = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+  hiddenText:SetPoint("TOPLEFT", 20, y - 22)
+  hiddenText:SetWidth(260)
+  hiddenText:SetHeight(28)
+  hiddenText:SetJustifyH("LEFT")
+  hiddenText:SetJustifyV("TOP")
+  local function SetHidden(on)
+    local id = tonumber(idBox:GetText())
+    if not id then return end
+    DB.hiddenSpells[id] = on or nil
+    idBox:SetText("")
+    idBox:ClearFocus()
+    Apply()
+    SyncOptions()
+  end
+  idBox:SetScript("OnEnterPressed", function() SetHidden(true) end)
+  MakeButton(f, 45, 185, y + 4, function() SetHidden(true) end, function() return "Hide" end)
+  MakeButton(f, 50, 235, y + 4, function() SetHidden(false) end, function() return "Show" end)
+  controls[#controls + 1] = { Sync = function()
+    local list = {}
+    for id in pairs(DB.hiddenSpells) do list[#list + 1] = id end
+    table.sort(list)
+    for i, id in ipairs(list) do list[i] = (SpellName(id) or "?") .. " (" .. id .. ")" end
+    hiddenText:SetText(#list > 0 and ("Hidden: " .. table.concat(list, ", ")) or "No spells hidden.")
+  end }
+  y = y - 56
+
   MakeCheck(f, "Show buffs", 20, y, function() return DB.showBuffs end,
     function(v) DB.showBuffs = v; Apply() end)
   MakeCheck(f, "Show debuffs", 150, y, function() return DB.showDebuffs end,
@@ -743,10 +817,21 @@ end)
 SLASH_SELFBUFFS1 = "/selfbuffs"
 SLASH_SELFBUFFS2 = "/sb"
 SlashCmdList.SELFBUFFS = function(msg)
-  local cmd = strsplit(" ", (msg or ""):lower(), 2)
+  local cmd, arg = strsplit(" ", (msg or ""):lower(), 2)
   if cmd == "unlock" then SetUnlocked(true)
   elseif cmd == "lock" then SetUnlocked(false)
   elseif cmd == "reset" then ResetPositions()
+  elseif cmd == "hide" or cmd == "show" then
+    local id = tonumber(arg)
+    if not id then Msg("usage: /sb " .. cmd .. " <spell ID>") return end
+    DB.hiddenSpells[id] = cmd == "hide" or nil
+    Msg(("%s %s (%d)."):format(cmd == "hide" and "hiding" or "showing", SpellName(id) or "unknown spell", id))
+    Apply()
+    if Options and Options:IsShown() then SyncOptions() end
+  elseif cmd == "hidden" then
+    local any = false
+    for id in pairs(DB.hiddenSpells) do any = true; Msg(("hidden: %s (%d)"):format(SpellName(id) or "?", id)) end
+    if not any then Msg("no spells hidden.") end
   elseif cmd == "rows" then
     CountBuffRows()
     Msg(("buff rows: %d (counted from %s)"):format(buffRows, rowSource))
