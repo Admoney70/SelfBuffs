@@ -273,6 +273,17 @@ local function SpellName(id)
   return ok and name or nil
 end
 
+-- Whether the client will hide this spell when it is a debuff on the player:
+-- only never-secret spells. true/false, or nil when the client can't say.
+local function DebuffHideable(id)
+  local ok, v = pcall(function()
+    return C_Secrets.GetSpellAuraSecrecy(id) == Enum.SecrecyLevel.NeverSecret
+  end)
+  if ok then return v == true end
+end
+
+local NOT_ON_DEBUFFS = "as a debuff on you, the game won't let addons hide it (buffs only)"
+
 local function SpellFilters()
   if not next(DB.hiddenSpells) then return nil end
   local ids = {}
@@ -708,6 +719,7 @@ local function CreateOptions()
     local id = tonumber(idBox:GetText())
     if not id then return end
     DB.hiddenSpells[id] = on or nil
+    if on and DebuffHideable(id) == false then Msg(("note: %s (%d) - %s."):format(SpellName(id) or "?", id, NOT_ON_DEBUFFS)) end
     idBox:SetText("")
     idBox:ClearFocus()
     Apply()
@@ -720,7 +732,9 @@ local function CreateOptions()
     local list = {}
     for id in pairs(DB.hiddenSpells) do list[#list + 1] = id end
     table.sort(list)
-    for i, id in ipairs(list) do list[i] = (SpellName(id) or "?") .. " (" .. id .. ")" end
+    for i, id in ipairs(list) do
+      list[i] = (SpellName(id) or "?") .. " (" .. id .. (DebuffHideable(id) == false and ", buffs only" or "") .. ")"
+    end
     hiddenText:SetText(#list > 0 and ("Hidden: " .. table.concat(list, ", ")) or "No spells hidden.")
   end }
   y = y - 56
@@ -826,11 +840,15 @@ SlashCmdList.SELFBUFFS = function(msg)
     if not id then Msg("usage: /sb " .. cmd .. " <spell ID>") return end
     DB.hiddenSpells[id] = cmd == "hide" or nil
     Msg(("%s %s (%d)."):format(cmd == "hide" and "hiding" or "showing", SpellName(id) or "unknown spell", id))
+    if cmd == "hide" and DebuffHideable(id) == false then Msg("note: " .. NOT_ON_DEBUFFS .. ".") end
     Apply()
     if Options and Options:IsShown() then SyncOptions() end
   elseif cmd == "hidden" then
     local any = false
-    for id in pairs(DB.hiddenSpells) do any = true; Msg(("hidden: %s (%d)"):format(SpellName(id) or "?", id)) end
+    for id in pairs(DB.hiddenSpells) do
+      any = true
+      Msg(("hidden: %s (%d)%s"):format(SpellName(id) or "?", id, DebuffHideable(id) == false and " - buffs only" or ""))
+    end
     if not any then Msg("no spells hidden.") end
   elseif cmd == "rows" then
     CountBuffRows()
